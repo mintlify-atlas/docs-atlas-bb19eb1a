@@ -9,12 +9,12 @@ A Trust Score is only as useful as your ability to understand and explain it. Tr
 
 Every Reasoning Graph contains three tiers of nodes connected by directed edges:
 
-```
+```text
 [Metric nodes] ──► [Aggregation node] ──► [Decision node]
 ```
 
 | Tier | Node type | Shape | What it represents |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Metric | `metric` | Circle (dot) | One active metric with its score and label |
 | Aggregation | `aggregation` | Diamond | The weighted sum of all active metrics |
 | Decision | `decision` | Square | The final `RELIABLE / ACCEPTABLE / UNRELIABLE` label |
@@ -26,10 +26,10 @@ Only **active metrics** (those with a non-zero weight in your config) appear in 
 Node and edge colors communicate trust level at a glance:
 
 | Color | Threshold | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | Green (`#2ecc71`) | Score ≥ 0.85 | High trust |
 | Orange (`#f39c12`) | Score ≥ 0.60 | Medium trust |
-| Red (`#e74c3c`) | Score < 0.60 | Low trust |
+| Red (`#e74c3c`) | Score \< 0.60 | Low trust |
 
 The thresholds used for coloring are pulled from each metric's own config — for example, `STRONG_GROUNDING` and `PARTIAL_GROUNDING` for the Evidence Coverage node — so the colors reflect the same thresholds you configured for the labels.
 
@@ -87,8 +87,12 @@ pip install pyvis
 ```
 
 <Tip>
-Serve `reasoning_graph.html` directly from your evaluation pipeline to give stakeholders a self-explanatory audit trail for every scored response, without requiring them to read code or JSON.
+  Serve `reasoning_graph.html` directly from your evaluation pipeline to give stakeholders a self-explanatory audit trail for every scored response, without requiring them to read code or JSON.
 </Tip>
+
+<Frame>
+  ![Graph Gif](/images/graph_gif.gif)
+</Frame>
 
 ### Mermaid output
 
@@ -96,7 +100,7 @@ The Mermaid renderer returns a fenced code block ready for embedding in GitHub, 
 
 Example output:
 
-````
+````text
 ```mermaid
 flowchart TD
    evidence_coverage["<b>Evidence Coverage</b><br/>Score: 1.00<br/>Strong Grounding"]
@@ -118,6 +122,27 @@ flowchart TD
    style final_decision fill:#2ecc71,color:#000000
 ```
 ````
+
+```mermaid
+flowchart TD
+   evidence_coverage["<b>Evidence Coverage</b><br/>Score: 1.00<br/>Strong Grounding"]
+   consistency["<b>Consistency</b><br/>Score: 0.88<br/>Stable Consistency"]
+   semantic_drift["<b>Semantic Drift</b><br/>Score: 0.91<br/>Strong Alignment"]
+   source_diversity["<b>Source Diversity</b><br/>Score: 0.80<br/>High Trust"]
+   trust_aggregation{"<b>Trust Score</b><br/>Score: 0.92"}
+   final_decision("Decision: RELIABLE")
+   evidence_coverage --> trust_aggregation
+   consistency --> trust_aggregation
+   semantic_drift --> trust_aggregation
+   source_diversity --> trust_aggregation
+   trust_aggregation --> final_decision
+   style evidence_coverage fill:#2ecc71,color:#000000
+   style consistency fill:#2ecc71,color:#000000
+   style semantic_drift fill:#2ecc71,color:#000000
+   style source_diversity fill:#2ecc71,color:#000000
+   style trust_aggregation fill:#2ecc71,color:#000000
+   style final_decision fill:#2ecc71,color:#000000
+```
 
 ## Complete example
 
@@ -176,5 +201,5 @@ graph_dict = graph.to_dict()
 Each graph is assigned a unique `trace_id` (UUID4) so you can correlate graphs with specific evaluation runs in logs or tracing systems.
 
 <Note>
-The Reasoning Graph is built purely from the `get_trust_score()` result dict — it does not make any additional API calls. You can safely rebuild or re-render it as many times as needed from the same result object.
+  The Reasoning Graph is built purely from the `get_trust_score()` result dict — it does not make any additional API calls. You can safely rebuild or re-render it as many times as needed from the same result object.
 </Note>

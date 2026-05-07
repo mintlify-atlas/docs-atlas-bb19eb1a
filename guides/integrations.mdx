@@ -10,7 +10,7 @@ TrustifAI's `MetricContext` accepts documents in several formats out of the box.
 The `documents` field of `MetricContext` accepts any combination of the following:
 
 | Format | Example |
-|---|---|
+| --- | --- |
 | Plain string | `"Paris is the capital of France."` |
 | Dict with a text field | `{"page_content": "...", "metadata": {...}}` |
 | `langchain_core.documents.Document` | `Document(page_content="...", metadata={...})` |
@@ -149,11 +149,11 @@ context = MetricContext(
 TrustifAI routes all LLM and embedding calls through [LiteLLM](https://docs.litellm.ai), which means it works with any provider LiteLLM supports. Configure the provider in `config_file.yaml` and export the corresponding API key:
 
 | Provider | `llm.type` in config | Required env variable |
-|---|---|---|
+| --- | --- | --- |
 | OpenAI | `openai` | `OPENAI_API_KEY` |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY` |
 | Google Gemini | `gemini` | `GEMINI_API_KEY` |
-| Azure OpenAI | `azure_ai` | `AZURE_API_KEY` |
+| Azure OpenAI | `azure` | `AZURE_API_KEY` |
 | Mistral | `mistral` | `MISTRAL_API_KEY` |
 | Ollama (local) | `ollama` | — (no key needed) |
 | NVIDIA NIM | `nvidia_nim` | `NVIDIA_API_KEY` |
@@ -161,18 +161,19 @@ TrustifAI routes all LLM and embedding calls through [LiteLLM](https://docs.lite
 | HuggingFace | `huggingface` | `HF_TOKEN` |
 
 <Note>
-LangChain and LlamaIndex are **not required** by TrustifAI. The library detects their document types at runtime if the packages are installed. You can evaluate RAG responses from any retrieval system by passing plain strings or dicts.
+  LangChain and LlamaIndex are **not required** by TrustifAI. The library detects their document types at runtime if the packages are installed. You can evaluate RAG responses from any retrieval system by passing plain strings or dicts.
 </Note>
 
 <Tip>
-Source diversity scoring relies on source identifiers extracted from document metadata. Populate metadata fields such as `source`, `url`, `document_id`, or `filename` on your documents so TrustifAI can distinguish between sources and reward synthesis across multiple independent documents.
+  Source diversity scoring relies on source identifiers extracted from document metadata. Populate metadata fields such as `source`, `url`, `document_id`, or `filename` on your documents so TrustifAI can distinguish between sources and reward synthesis across multiple independent documents.
 </Tip>
 
 <CardGroup cols={2}>
   <Card title="Configuration" icon="sliders" href="/guides/configuration">
-    Configure your LLM provider, embedding model, and API keys in config_file.yaml.
+    Configure your LLM provider, embedding model, and API keys in config\_file.yaml.
   </Card>
+
   <Card title="Batch evaluation" icon="layer-group" href="/guides/batch-evaluation">
-    Scale evaluations across entire datasets with AsyncTrustifai and evaluate_dataset.
+    Scale evaluations across entire datasets with AsyncTrustifai and evaluate\_dataset.
   </Card>
 </CardGroup>

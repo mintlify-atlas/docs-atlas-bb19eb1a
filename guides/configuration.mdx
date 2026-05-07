@@ -14,7 +14,6 @@ env_file:   # path to your .env file
 tracing:    # MLflow experiment tracking
 llm:        # language model via LiteLLM
 embeddings: # embedding model via LiteLLM
-reranker:   # optional reranker model
 metrics:    # per-metric thresholds and enable/disable flags
 score_weights: # aggregation weights (must sum to ≤ 1.0)
 ```
@@ -56,7 +55,7 @@ tracing:
 ```
 
 | Field | Description |
-|---|---|
+| --- | --- |
 | `enabled` | Set to `true` to activate MLflow logging |
 | `tracking_uri` | URI of your MLflow tracking server. Leave `null` to use the local `./mlruns` default |
 | `experiment_name` | Name of the MLflow experiment that runs are grouped under |
@@ -85,19 +84,19 @@ llm:
 The `type` field is the LiteLLM provider prefix. TrustifAI supports any model that LiteLLM can route, including:
 
 | Provider | `type` value | Example `model_name` |
-|---|---|---|
+| --- | --- | --- |
 | OpenAI | `openai` | `gpt-4o`, `gpt-4o-mini` |
 | Anthropic | `anthropic` | `claude-3-5-sonnet-20241022` |
 | Google Gemini | `gemini` | `gemini/gemini-1.5-pro` |
 | Mistral | `mistral` | `mistral/mistral-large-latest` |
 | Ollama (local) | `ollama` | `ollama/llama3` |
-| Azure AI | `azure_ai` | `azure_ai/gpt-4o` |
+| Azure | `azure` | `azure/gpt-4o` |
 | NVIDIA NIM | `nvidia_nim` | `nvidia_nim/meta/llama-3.1-8b-instruct` |
 | HuggingFace | `huggingface` | `huggingface/mistralai/Mistral-7B-v0.1` |
 | OpenRouter | `openrouter` | `openrouter/anthropic/claude-3.5-sonnet` |
 
 <Note>
-Set `logprobs: true` in `kwargs` if you want the online **Confidence Score** metric. Models that do not support log probabilities will return a zeroed confidence result.
+  Set `logprobs: true` in `kwargs` if you want the online **Confidence Score** metric. Models that do not support log probabilities will return a zeroed confidence result.
 </Note>
 
 ## `embeddings`
@@ -127,20 +126,6 @@ embeddings:
   params:
     model_name: "ollama/nomic-embed-text"
 ```
-
-## `reranker`
-
-An optional reranker model used by the evidence coverage metric when `strategy: "reranker"` is set. Omit this section entirely if you use the default `"llm"` strategy.
-
-```yaml
-reranker:
-  type: "cohere"
-  params:
-    model_name: "rerank-v4.0-fast"
-    kwargs: {}
-```
-
-Supported providers include `cohere`, `together_ai`, `azure_ai`, `fireworks_ai`, and `voyage`.
 
 ## `metrics`
 
@@ -210,7 +195,7 @@ score_weights:
 ```
 
 <Warning>
-Weights must sum to at most `1.0` before normalization. If the raw sum exceeds `1.0`, TrustifAI raises a `ValueError` at startup. After a metric is disabled, the remaining weights are automatically re-normalized to sum to exactly `1.0`.
+  Weights must sum to at most `1.0` before normalization. If the raw sum exceeds `1.0`, TrustifAI raises a `ValueError` at startup. After a metric is disabled, the remaining weights are automatically re-normalized to sum to exactly `1.0`.
 </Warning>
 
 ## Complete example
@@ -245,12 +230,6 @@ embeddings:
   params:
     model_name: "openai/text-embedding-3-small"
   kwargs: {}
-
-reranker:
-  type: "cohere"
-  params:
-    model_name: "rerank-v4.0-fast"
-    kwargs: {}
 
 metrics:
   - type: "evidence_coverage"
@@ -319,12 +298,15 @@ engine = AsyncTrustifai("config_file.yaml")
   <Card title="Batch evaluation" icon="layer-group" href="/guides/batch-evaluation">
     Run concurrent evaluations over large datasets with AsyncTrustifai.
   </Card>
+
   <Card title="Custom metrics" icon="puzzle-piece" href="/guides/custom-metrics">
     Add custom metric types and configure their weights in this file.
   </Card>
+
   <Card title="MLflow tracing" icon="chart-line" href="/guides/tracing">
     Enable and configure the tracing section for experiment tracking.
   </Card>
+
   <Card title="Integrations" icon="plug" href="/guides/integrations">
     Connect TrustifAI to LangChain, LlamaIndex, and other frameworks.
   </Card>

@@ -100,16 +100,11 @@ embeddings:
   params:
     model_name: "text-embedding-3-small"
 
-reranker:
-  type: "cohere"                    # cohere, together_ai, azure_ai, voyage, etc.
-  params:
-    model_name: "rerank-v4.0-fast"
-
 metrics:
   - type: "evidence_coverage"
     enabled: true
     params:
-      strategy: "llm"               # "llm" or "reranker"
+      strategy: "llm"               
       STRONG_GROUNDING: 0.85        # threshold for "Trusted" label
       PARTIAL_GROUNDING: 0.60
 
@@ -173,6 +168,7 @@ If you see no errors, you're ready to score your first response. Head to the [Qu
   <Card title="Quickstart" icon="rocket" href="/quickstart">
     Score a RAG response and visualize the reasoning graph in under five minutes.
   </Card>
+
   <Card title="Configuration" icon="sliders" href="/guides/configuration">
     Learn how to tune thresholds, swap providers, and enable MLflow tracing.
   </Card>
