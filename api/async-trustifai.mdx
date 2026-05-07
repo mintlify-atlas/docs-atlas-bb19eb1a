@@ -1,0 +1,201 @@
+---
+title: "AsyncTrustifai — thread-safe async wrapper"
+description: "AsyncTrustifai wraps Trustifai with threading.local() isolation so each worker thread gets its own engine, making it safe for concurrent async servers."
+---
+
+`AsyncTrustifai` is a thin, thread-safe wrapper around the synchronous `Trustifai` engine. It offloads every evaluation to a thread-pool worker via `asyncio.to_thread`, meaning your event loop never blocks. Thread isolation is provided by `threading.local()` — each OS thread that calls the wrapper gets its own lazily-constructed `Trustifai` instance, which eliminates the shared-state race conditions that would occur if a single engine were shared across concurrent requests.
+
+## Why thread isolation matters
+
+`Trustifai.get_trust_score` mutates instance state during a call: it initialises metrics from the registry and writes computed embeddings back onto the `MetricContext`. If multiple coroutines ran the same `Trustifai` object in parallel threads, these mutations would race. `AsyncTrustifai` avoids this by letting each worker thread own its own engine. Config loading (a YAML file read) is the only overhead, and it happens at most once per thread.
+
+## Constructor
+
+```python
+from trustifai import AsyncTrustifai
+
+engine = AsyncTrustifai(config_path="config_file.yaml")
+```
+
+<ParamField path="config_path" type="string" required>
+  Path to the YAML configuration file. Passed through to each thread-local `Trustifai` instance when it is first constructed. The file must exist and be readable at the time the first evaluation is requested on any given thread.
+</ParamField>
+
+---
+
+## Methods
+
+### get_trust_score
+
+Evaluate a single `MetricContext`. Non-blocking: the call is dispatched to `asyncio.to_thread` and awaited, so the event loop remains free to handle other requests.
+
+```python
+result = await engine.get_trust_score(context)
+```
+
+<ParamField path="context" type="MetricContext" required>
+  The RAG context to evaluate. Requires `query`, `answer`, and `documents`. See [`MetricContext`](/api/metric-context).
+</ParamField>
+
+**Returns** `Dict` — the same shape as [`Trustifai.get_trust_score`](/api/trustifai#get-trust-score):
+
+<ResponseField name="score" type="float">
+  Weighted aggregate trust score, 0.0–1.0.
+</ResponseField>
+
+<ResponseField name="label" type="string">
+  `"RELIABLE"`, `"ACCEPTABLE (WITH CAUTION)"`, or `"UNRELIABLE"`.
+</ResponseField>
+
+<ResponseField name="details" type="object">
+  Per-metric results keyed by metric name. Each value is a dict with `score`, `label`, `details`, and optionally `execution_metadata`.
+</ResponseField>
+
+<ResponseField name="execution_metadata" type="object">
+  <Expandable title="properties">
+    <ResponseField name="total_cost_usd" type="float">
+      Aggregate LLM API cost across all active metrics.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+### build_reasoning_graph
+
+Async-safe reasoning graph builder. Dispatches `Trustifai.build_reasoning_graph` to a thread-pool worker.
+
+```python
+graph = await engine.build_reasoning_graph(result)
+```
+
+<ParamField path="result" type="Dict" required>
+  A trust score dict returned by `get_trust_score`.
+</ParamField>
+
+**Returns** `ReasoningGraph` — a dataclass with `trace_id`, `nodes`, and `edges`. Pass it directly to `visualize`.
+
+---
+
+### visualize
+
+Async-safe visualizer. Dispatches `Trustifai.visualize` to a thread-pool worker.
+
+```python
+await engine.visualize(graph, graph_type="pyvis")
+mermaid_str = await engine.visualize(graph, graph_type="mermaid")
+```
+
+<ParamField path="graph" type="ReasoningGraph" required>
+  A `ReasoningGraph` returned by `build_reasoning_graph`.
+</ParamField>
+
+<ParamField path="graph_type" type="string" default="pyvis">
+  `"pyvis"` saves `reasoning_graph.html` to disk. `"mermaid"` returns a Mermaid diagram string.
+</ParamField>
+
+**Returns** `Any` — `None` for `"pyvis"`, or a `str` for `"mermaid"`.
+
+---
+
+## `.sync` property
+
+Returns the `Trustifai` engine for the current thread. The engine is created lazily on first access. Use this when you are already running inside a thread-pool worker and want to call synchronous engine methods directly without a redundant `asyncio.to_thread` hop.
+
+```python
+sync_engine = engine.sync
+result = sync_engine.get_trust_score(context)
+```
+
+**Returns** `Trustifai` — the thread-local engine instance.
+
+<Note>
+  Accessing `.sync` from the event-loop thread gives you a `Trustifai` instance, but calling blocking methods on it from that thread will still block the loop. Only use `.sync` from within a function already dispatched to a thread via `asyncio.to_thread` or a `ThreadPoolExecutor`.
+</Note>
+
+---
+
+## Thread-safety model
+
+The diagram below shows how three concurrent FastAPI requests each get their own isolated engine:
+
+```mermaid
+sequenceDiagram
+    participant EL as Event loop
+    participant T1 as Thread 1
+    participant T2 as Thread 2
+    participant T3 as Thread 3
+
+    EL->>T1: asyncio.to_thread(eval, ctx_1)
+    EL->>T2: asyncio.to_thread(eval, ctx_2)
+    EL->>T3: asyncio.to_thread(eval, ctx_3)
+    T1->>T1: threading.local() → create Trustifai
+    T2->>T2: threading.local() → create Trustifai
+    T3->>T3: threading.local() → reuse existing Trustifai
+    T1-->>EL: result_1
+    T2-->>EL: result_2
+    T3-->>EL: result_3
+```
+
+Each thread constructs its own `Trustifai` instance on first use and caches it for subsequent requests assigned to the same thread. There is no locking and no shared mutable state between threads.
+
+---
+
+## Usage in FastAPI
+
+<CodeGroup>
+
+```python Single request
+from fastapi import FastAPI
+from trustifai import AsyncTrustifai, MetricContext
+
+app    = FastAPI()
+engine = AsyncTrustifai("config_file.yaml")
+
+@app.post("/evaluate")
+async def evaluate(query: str, answer: str, documents: list[str]):
+    context = MetricContext(query=query, answer=answer, documents=documents)
+    return await engine.get_trust_score(context)
+```
+
+```python With reasoning graph
+from fastapi import FastAPI
+from trustifai import AsyncTrustifai, MetricContext
+
+app    = FastAPI()
+engine = AsyncTrustifai("config_file.yaml")
+
+@app.post("/evaluate/graph")
+async def evaluate_with_graph(query: str, answer: str, documents: list[str]):
+    context = MetricContext(query=query, answer=answer, documents=documents)
+
+    result = await engine.get_trust_score(context)
+    graph  = await engine.build_reasoning_graph(result)
+    mermaid = await engine.visualize(graph, graph_type="mermaid")
+
+    return {"trust": result, "graph": mermaid}
+```
+
+```python Batch evaluation
+import asyncio
+from trustifai import AsyncTrustifai, MetricContext
+from trustifai import evaluate_dataset
+
+async def run():
+    engine   = AsyncTrustifai("config_file.yaml")
+    contexts = [
+        MetricContext(query=q, answer=a, documents=docs)
+        for q, a, docs in my_dataset
+    ]
+
+    batch = await evaluate_dataset(engine, contexts, concurrency=8)
+    print(batch.summary())
+
+asyncio.run(run())
+```
+
+</CodeGroup>
+
+<Tip>
+  For large-scale batch workloads, use [`evaluate_dataset`](/api/evaluate-dataset) instead of calling `get_trust_score` in a manual loop. It adds a concurrency semaphore, an optional token-bucket rate limiter, automatic retry with exponential backoff, and an ordered `BatchResult` with aggregate statistics.
+</Tip>

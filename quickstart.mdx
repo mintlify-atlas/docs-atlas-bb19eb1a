@@ -1,81 +1,175 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with TrustifAI"
+description: "Score your first RAG response in minutes — evaluate evidence coverage, consistency, semantic drift, and source diversity with a single method call."
 ---
 
-## Get started in three steps
+TrustifAI evaluates LLM and RAG responses through four trust signals — evidence coverage, epistemic consistency, semantic drift, and source diversity — and combines them into a single weighted **Trust Score**. This guide walks you through installing the SDK, configuring your environment, scoring a RAG response, and visualizing the reasoning behind the score.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Install TrustifAI">
+    TrustifAI requires Python 3.10 or later. Install it from PyPI:
 
-### Step 1: Set up your local environment
+    ```bash
+    pip install trustifai
+    ```
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    For full installation options including tracing and test extras, see the [Installation guide](/installation).
+  </Step>
 
-### Step 2: Deploy your changes
+  <Step title="Set up your environment">
+    TrustifAI uses [LiteLLM](https://github.com/BerriAI/litellm) to call LLMs and embedding models, so you configure it by setting the appropriate API key for your provider. Create a `.env` file in your project root:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```bash .env
+    OPENAI_API_KEY=<your-api-key>
+    # Add any other provider keys you need — see the Installation guide for the full list
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    Then point your `config_file.yaml` at the model you want to use:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```yaml config_file.yaml
+    llm:
+      type: "openai"
+      params:
+        model_name: "gpt-4o"
+        api_type: "chat_completion"
+      kwargs:
+        temperature: 0.01
+        max_tokens: 2048
+        logprobs: true
 
-### Step 3: Go live
+    embeddings:
+      type: "openai"
+      params:
+        model_name: "text-embedding-3-small"
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    metrics:
+      - type: "evidence_coverage"
+        enabled: true
+        params:
+          strategy: "llm"
+          STRONG_GROUNDING: 0.85
+          PARTIAL_GROUNDING: 0.60
+      - type: "consistency"
+        enabled: true
+        params:
+          STABLE_CONSISTENCY: 0.85
+          FRAGILE_CONSISTENCY: 0.60
+      - type: "source_diversity"
+        enabled: true
+        params:
+          HIGH_DIVERSITY: 0.85
+          MODERATE_DIVERSITY: 0.60
+      - type: "semantic_drift"
+        enabled: true
+        params:
+          STRONG_ALIGNMENT: 0.85
+          PARTIAL_ALIGNMENT: 0.60
+      - type: "trust_score"
+        params:
+          RELIABLE_TRUST: 0.80
+          ACCEPTABLE_TRUST: 0.60
+
+    score_weights:
+      - type: "evidence_coverage"
+        params:
+          weight: 0.40
+      - type: "consistency"
+        params:
+          weight: 0.20
+      - type: "source_diversity"
+        params:
+          weight: 0.10
+      - type: "semantic_drift"
+        params:
+          weight: 0.30
+    ```
+  </Step>
+
+  <Step title="Score a RAG response">
+    Use `MetricContext` to bundle your query, answer, and retrieved documents, then call `get_trust_score()`:
+
+    ```python
+    from trustifai import Trustifai, MetricContext
+    from langchain_core.documents import Document  # langchain is not required — used here for demo only
+
+    # 1. Define your RAG context
+    context = MetricContext(
+        query="What is the capital of India?",
+        answer="The capital is New Delhi.",
+        documents=[
+            Document(
+                page_content="New Delhi is the capital of India.",
+                metadata={"source": "wiki.txt"}
+            )
+        ]
+    )
+
+    # 2. Initialize the trust engine
+    trust_engine = Trustifai("config_file.yaml")
+
+    # 3. Calculate the trust score
+    result = trust_engine.get_trust_score(context)
+    print(f"Trust Score: {result['score']} | Decision: {result['label']}")
+    ```
+
+    The result dictionary contains the aggregated `score` (0.0–1.0), a human-readable `label` (`RELIABLE`, `ACCEPTABLE (WITH CAUTION)`, or `UNRELIABLE`), and a `details` dictionary with individual metric scores.
+  </Step>
+
+  <Step title="Generate with real-time confidence scoring">
+    For online evaluation — where you want confidence alongside generation — use the `generate()` method. It calls your configured LLM with `logprobs` enabled and returns a confidence score derived from token log probabilities:
+
+    ```python
+    from trustifai import Trustifai
+
+    trust_engine = Trustifai(config_path="config_file.yaml")
+
+    result = trust_engine.generate(
+        prompt="What is the capital of France?",
+        system_prompt="You are a helpful assistant."
+    )
+
+    print(f"Response:    {result['response']}")
+    print(f"Confidence:  {result['metadata']['confidence_score']}")
+    print(f"Label:       {result['metadata']['confidence_label']}")
+    ```
+
+    <Note>
+      Confidence scoring relies on token log probabilities. Not all models expose `logprobs`, and poorly calibrated models may produce unreliable confidence estimates. Check your provider's documentation before relying on this signal in production.
+    </Note>
+  </Step>
+
+  <Step title="Visualize the reasoning graph">
+    TrustifAI builds a directed acyclic graph (DAG) that shows how each metric score flows into the final trust decision. Pass your `result` to `build_reasoning_graph()`, then call `visualize()`:
+
+    ```python
+    # Build the reasoning graph from your trust score result
+    graph = trust_engine.build_reasoning_graph(result)
+
+    # Save an interactive HTML file (opens in any browser)
+    trust_engine.visualize(graph, graph_type="pyvis")  # Saves to reasoning_graph.html
+
+    # Or generate Mermaid syntax for embedding in markdown docs
+    mermaid_output = trust_engine.visualize(graph, graph_type="mermaid")
+    print(mermaid_output)
+    ```
+
+    The PyVis output is a physics-based interactive graph where nodes are color-coded by trust level: green for high trust, orange for partial, and red for low trust.
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Installation" icon="download" href="/installation">
+    Full installation options including trace and test extras, git clone setup, and all supported provider keys.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/guides/configuration">
+    Tune metric thresholds, adjust score weights, and configure LiteLLM providers.
+  </Card>
+  <Card title="Core concepts" icon="book" href="/concepts/trust-score">
+    Understand how each trust signal is computed and combined into the final score.
+  </Card>
+  <Card title="Custom metrics" icon="puzzle-piece" href="/guides/custom-metrics">
+    Extend TrustifAI with your own evaluation logic using the `BaseMetric` interface.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

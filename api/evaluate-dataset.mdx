@@ -1,0 +1,274 @@
+---
+title: "evaluate_dataset() — concurrent batch evaluation"
+description: "evaluate_dataset runs trust scoring over a list of MetricContexts with concurrency control, token-bucket rate limiting, and automatic retry on 429 errors."
+---
+
+`evaluate_dataset` is the recommended way to score large collections of RAG contexts. It wraps `AsyncTrustifai.get_trust_score` with a concurrency semaphore, an optional token-bucket rate limiter, exponential-backoff retry on rate-limit errors, an optional `tqdm` progress bar, and a `fail_fast` escape hatch. Results are returned in the original dataset order regardless of completion order.
+
+## Signature
+
+```python
+from trustifai import AsyncTrustifai, evaluate_dataset
+
+batch = await evaluate_dataset(
+    engine,
+    contexts,
+    concurrency=5,
+    show_progress=True,
+    fail_fast=False,
+    requests_per_minute=None,
+    rate_limit_burst=1,
+    max_retries=5,
+    retry_base_delay=2.0,
+    retry_max_delay=120.0,
+)
+```
+
+---
+
+## Parameters
+
+<ParamField path="engine" type="AsyncTrustifai" required>
+  An `AsyncTrustifai` instance configured with your YAML file. See [`AsyncTrustifai`](/api/async-trustifai).
+</ParamField>
+
+<ParamField path="contexts" type="List[MetricContext]" required>
+  The dataset to evaluate — one [`MetricContext`](/api/metric-context) per row. Results are returned in the same order as this list.
+</ParamField>
+
+<ParamField path="concurrency" type="integer" default="5">
+  Maximum number of evaluations that run simultaneously. A higher value increases throughput but also increases API load. Must be `>= 1`. For free-tier LLM keys set this to `1` to avoid bursting your quota before the rate limiter can react.
+</ParamField>
+
+<ParamField path="show_progress" type="boolean" default="true">
+  When `true`, displays a `tqdm` progress bar in the terminal showing completed vs. total evaluations.
+</ParamField>
+
+<ParamField path="fail_fast" type="boolean" default="false">
+  When `true`, the first unhandled exception (non-rate-limit error) cancels all remaining pending tasks and the function returns immediately with the results collected so far. Failed items are recorded in `BatchResult.failed`. When `false` (default), failures are isolated per context and the rest of the batch continues.
+</ParamField>
+
+<ParamField path="requests_per_minute" type="float">
+  Target request rate for the token-bucket rate limiter. Set this to approximately **80% of your actual API quota** to leave headroom for retries. When `None` (default), no rate limiting is applied.
+
+  | Tier | Typical API limit | Recommended setting |
+  |---|---|---|
+  | Free-tier (Gemini, Mistral) | 10–15 RPM | `8`–`12` |
+  | OpenAI Tier-1 | 500 RPM | `400` |
+  | Enterprise | 1 000+ RPM | `~800` |
+  | Local model | Unlimited | `None` |
+
+  <Warning>
+    Setting `requests_per_minute` equal to your actual hard limit gives no retry headroom. If a retry fires while the bucket is empty, it will queue behind the limiter and delay recovery. The 80% rule prevents this.
+  </Warning>
+</ParamField>
+
+<ParamField path="rate_limit_burst" type="integer" default="1">
+  Token-bucket burst size — the maximum number of tokens that can accumulate while the limiter is idle. At `1` (default), requests are evenly spaced with no burst allowed, which is safest for free-tier keys. Raise this for enterprise APIs that explicitly allow short bursts above their steady-state RPM.
+</ParamField>
+
+<ParamField path="max_retries" type="integer" default="5">
+  Maximum number of retry attempts on a rate-limit error (HTTP 429 or any exception message matching `"rate limit"`, `"too many requests"`, or `"quota"`). Non-rate-limit exceptions are re-raised immediately without retrying.
+</ParamField>
+
+<ParamField path="retry_base_delay" type="float" default="2.0">
+  Initial backoff delay in seconds. Doubles on each subsequent attempt (exponential backoff). Each delay is also jittered ±25% to prevent a thundering-herd effect when many contexts fail simultaneously.
+
+  Example schedule with `retry_base_delay=2.0` and no jitter:
+
+  | Attempt | Wait before next attempt |
+  |---|---|
+  | 1 | 2 s |
+  | 2 | 4 s |
+  | 3 | 8 s |
+  | 4 | 16 s |
+  | 5 | raise |
+</ParamField>
+
+<ParamField path="retry_max_delay" type="float" default="120.0">
+  Upper bound on backoff delay in seconds. Prevents exponential growth from producing impractically long waits on APIs with very long outage windows.
+</ParamField>
+
+---
+
+## Return value
+
+Returns a [`BatchResult`](/api/batch-result) dataclass.
+
+<ResponseField name="results" type="List[Dict]">
+  Successful trust score dicts in original dataset order. Each dict has the same shape as a single `get_trust_score` return value (`score`, `label`, `details`, `execution_metadata`).
+</ResponseField>
+
+<ResponseField name="failed" type="List[Dict]">
+  One entry per context that raised an unhandled exception.
+
+  <Expandable title="failure entry shape">
+    <ResponseField name="index" type="integer">
+      Position of the context in the original `contexts` list.
+    </ResponseField>
+    <ResponseField name="context" type="MetricContext">
+      The `MetricContext` that caused the failure.
+    </ResponseField>
+    <ResponseField name="error" type="string">
+      String representation of the exception.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="total" type="integer">
+  Number of input contexts.
+</ResponseField>
+
+<ResponseField name="succeeded" type="integer">
+  Number of contexts that completed without error.
+</ResponseField>
+
+<ResponseField name="elapsed_seconds" type="float">
+  Wall-clock time for the full batch run, rounded to three decimal places.
+</ResponseField>
+
+`BatchResult` also exposes computed properties: `mean_score`, `score_distribution` (min/median/max), `label_distribution` (count per label), `failure_rate`, and a `summary()` method that prints a formatted report.
+
+---
+
+## Rate limiting in depth
+
+`evaluate_dataset` uses a **token-bucket** algorithm. A bucket starts with `rate_limit_burst` tokens and refills at a rate of `requests_per_minute / 60` tokens per second. Each evaluation consumes one token. If the bucket is empty, the request waits until enough tokens have accumulated.
+
+The concurrency semaphore and the rate limiter act independently:
+
+- The **semaphore** caps how many evaluations run simultaneously.
+- The **rate limiter** caps how fast new evaluations start.
+
+In practice, set `concurrency` based on your available CPU/thread capacity and `requests_per_minute` based on your LLM API quota. For free-tier keys where the quota is the bottleneck, `concurrency=1` keeps things simple.
+
+```mermaid
+flowchart LR
+    A[context queue] -->|acquire semaphore slot| B{rate limiter}
+    B -->|token available| C[get_trust_score]
+    B -->|bucket empty, wait| B
+    C -->|success| D[append to results]
+    C -->|429 / rate limit| E{retries left?}
+    E -->|yes, backoff + jitter| C
+    E -->|no| F[append to failed]
+```
+
+---
+
+## Examples
+
+<CodeGroup>
+
+```python Free-tier key — 10 RPM
+import asyncio
+from trustifai import AsyncTrustifai, MetricContext, evaluate_dataset
+
+async def main():
+    engine = AsyncTrustifai("config_file.yaml")
+
+    contexts = [
+        MetricContext(
+            query=row["question"],
+            answer=row["answer"],
+            documents=row["retrieved_docs"],
+        )
+        for row in my_dataset
+    ]
+
+    # 10 RPM free-tier: set concurrency=1 and rate limit to 8 RPM (80%)
+    batch = await evaluate_dataset(
+        engine,
+        contexts,
+        concurrency=1,
+        requests_per_minute=8,
+    )
+
+    print(batch.summary())
+
+asyncio.run(main())
+```
+
+```python Enterprise key — 500 RPM
+import asyncio
+from trustifai import AsyncTrustifai, MetricContext, evaluate_dataset
+
+async def main():
+    engine = AsyncTrustifai("config_file.yaml")
+
+    contexts = [
+        MetricContext(
+            query=row["question"],
+            answer=row["answer"],
+            documents=row["retrieved_docs"],
+        )
+        for row in my_dataset
+    ]
+
+    # 500 RPM enterprise key: set to 400 RPM (80%), allow burst of 5
+    batch = await evaluate_dataset(
+        engine,
+        contexts,
+        concurrency=10,
+        requests_per_minute=400,
+        rate_limit_burst=5,
+        max_retries=6,
+        retry_max_delay=60.0,
+    )
+
+    print(batch.summary())
+    print(f"Mean score: {batch.mean_score}")
+    print(f"Label distribution: {batch.label_distribution}")
+
+asyncio.run(main())
+```
+
+```python Fail-fast with error inspection
+import asyncio
+from trustifai import AsyncTrustifai, MetricContext, evaluate_dataset
+
+async def main():
+    engine   = AsyncTrustifai("config_file.yaml")
+    contexts = [MetricContext(...) for _ in range(100)]
+
+    batch = await evaluate_dataset(
+        engine,
+        contexts,
+        concurrency=5,
+        fail_fast=True,  # stop entire batch on first non-rate-limit error
+    )
+
+    if batch.failed:
+        for f in batch.failed:
+            print(f"Context {f['index']} failed: {f['error']}")
+    else:
+        print(f"All {batch.succeeded} evaluations succeeded.")
+
+asyncio.run(main())
+```
+
+```python Local model — no rate limiting
+import asyncio
+from trustifai import AsyncTrustifai, MetricContext, evaluate_dataset
+
+async def main():
+    # Ollama or any local model: no quota, skip rate limiting entirely
+    engine   = AsyncTrustifai("config_local.yaml")
+    contexts = [MetricContext(...) for _ in range(500)]
+
+    batch = await evaluate_dataset(
+        engine,
+        contexts,
+        concurrency=20,   # limited only by CPU/RAM
+        show_progress=True,
+    )
+
+    print(batch.summary())
+
+asyncio.run(main())
+```
+
+</CodeGroup>
+
+<Note>
+  `evaluate_dataset` returns results in original dataset order by sorting on an internal `_index` field after all tasks complete. The `_index` key is stripped from each result dict before the function returns.
+</Note>

@@ -1,0 +1,303 @@
+---
+title: "Trustifai class — core evaluation engine"
+description: "The Trustifai class loads your YAML config, runs multi-metric trust scoring, generates LLM responses with confidence, and renders reasoning graphs."
+---
+
+`Trustifai` is the central entry point for all synchronous trust evaluation. It loads a YAML configuration file, wires up the active metrics, computes embeddings, aggregates weighted scores into a final trust label, and can generate an interactive reasoning graph. Use `AsyncTrustifai` for server deployments where concurrent evaluations are expected.
+
+## Constructor
+
+```python
+from trustifai import Trustifai
+
+engine = Trustifai(config_path="config_file.yaml")
+```
+
+<ParamField path="config_path" type="string" default="config_file.yaml">
+  Path to the YAML configuration file. The file defines which metrics are active, their weights, trust-level thresholds, the LLM and embedding model to use, and optional MLflow tracing settings. Defaults to `"config_file.yaml"` in the current working directory.
+</ParamField>
+
+---
+
+## Methods
+
+### get_trust_score
+
+Evaluate a single RAG context and return a structured trust result. Embeddings are computed automatically if not pre-populated on the context. Metric instances are initialised from the registry on every call, selecting only metrics with a non-zero weight in the config.
+
+```python
+result = engine.get_trust_score(context)
+```
+
+<ParamField path="context" type="MetricContext" required>
+  The RAG context to evaluate. Must have `query`, `answer`, and `documents` set. See [`MetricContext`](/api/metric-context) for the full field reference.
+
+  <Expandable title="required attributes">
+    <ResponseField name="query" type="string">
+      The original user question sent to the RAG pipeline.
+    </ResponseField>
+    <ResponseField name="answer" type="string">
+      The LLM-generated answer being evaluated.
+    </ResponseField>
+    <ResponseField name="documents" type="list">
+      Retrieved documents used as grounding context. Each item can be a string or a dict with a `"text"` key.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `Dict`
+
+<ResponseField name="score" type="float">
+  Weighted aggregate trust score, rounded to two decimal places. Range: 0.0–1.0.
+</ResponseField>
+
+<ResponseField name="label" type="string">
+  Human-readable trust classification derived from your configured thresholds. One of `"RELIABLE"`, `"ACCEPTABLE (WITH CAUTION)"`, or `"UNRELIABLE"`.
+</ResponseField>
+
+<ResponseField name="details" type="object">
+  Per-metric results keyed by metric name (e.g. `"evidence_coverage"`, `"semantic_drift"`).
+
+  <Expandable title="per-metric result shape">
+    <ResponseField name="score" type="float">
+      Raw metric score, 0.0–1.0.
+    </ResponseField>
+    <ResponseField name="label" type="string">
+      Metric-level trust label.
+    </ResponseField>
+    <ResponseField name="details" type="object">
+      Metric-specific diagnostic data such as supported span counts or reranker scores.
+    </ResponseField>
+    <ResponseField name="execution_metadata" type="object">
+      <Expandable title="properties">
+        <ResponseField name="total_cost_usd" type="float">
+          LLM API cost incurred by this metric, in USD.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="execution_metadata" type="object">
+  Aggregate execution information for the full evaluation.
+
+  <Expandable title="properties">
+    <ResponseField name="total_cost_usd" type="float">
+      Sum of LLM API costs across all active metrics, rounded to six decimal places.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<Warning>
+  Raises `ValueError` if `context` is missing any of the required attributes (`query`, `answer`, `documents`), or if all metric weights in the config are zero.
+</Warning>
+
+---
+
+### a_get_trust_score
+
+Async variant of `get_trust_score`. Runs embedding calls and individual metric calculations concurrently with `asyncio.gather`, reducing wall-clock latency when multiple metrics make LLM API calls.
+
+```python
+result = await engine.a_get_trust_score(context)
+```
+
+<ParamField path="context" type="MetricContext" required>
+  Same as `get_trust_score`. See [`MetricContext`](/api/metric-context).
+</ParamField>
+
+**Returns** the same `Dict` shape as `get_trust_score`.
+
+<Tip>
+  For concurrent server deployments, prefer `AsyncTrustifai.get_trust_score` over calling `a_get_trust_score` directly. `AsyncTrustifai` provides thread isolation so a single config path can safely serve many simultaneous requests. See [`AsyncTrustifai`](/api/async-trustifai).
+</Tip>
+
+---
+
+### generate
+
+Call the configured LLM and return its response alongside a real-time confidence score derived from token log probabilities.
+
+```python
+result = engine.generate(
+    prompt="What is evidence coverage?",
+    system_prompt="You are a helpful assistant.",
+)
+```
+
+<ParamField path="prompt" type="string" required>
+  The user query to send to the LLM.
+</ParamField>
+
+<ParamField path="system_prompt" type="string">
+  Optional system instruction prepended to the conversation. Defaults to `None`.
+</ParamField>
+
+<ParamField path="**kwargs" type="any">
+  Additional keyword arguments forwarded to the underlying LiteLLM call (e.g. `temperature`, `max_tokens`). The `logprobs` flag is always set to `True` internally and cannot be overridden.
+</ParamField>
+
+**Returns** `Dict`
+
+<ResponseField name="response" type="string">
+  The raw text response from the LLM. `None` if the LLM call failed.
+</ResponseField>
+
+<ResponseField name="metadata" type="object">
+  <Expandable title="properties">
+    <ResponseField name="confidence_score" type="float">
+      Aggregate confidence derived from per-token log probabilities. Range: 0.0–1.0.
+    </ResponseField>
+    <ResponseField name="confidence_label" type="string">
+      Confidence tier label (e.g. `"High"`, `"Medium"`, `"Low"`).
+    </ResponseField>
+    <ResponseField name="confidence_details" type="object">
+      Diagnostic breakdown produced by `ConfidenceMetric`.
+    </ResponseField>
+    <ResponseField name="logprobs_available" type="boolean">
+      `true` when the model returned log probabilities. `false` for models that do not support the `logprobs` parameter.
+    </ResponseField>
+    <ResponseField name="execution_metadata" type="object">
+      <Expandable title="properties">
+        <ResponseField name="total_cost_usd" type="float">
+          LLM call cost in USD.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+### build_reasoning_graph
+
+Build a `ReasoningGraph` dataclass from a trust score result. The graph contains three node types — metric nodes (one per active metric), an aggregation node, and a final decision node — connected by directed edges.
+
+```python
+result = engine.get_trust_score(context)
+graph  = engine.build_reasoning_graph(trust_score=result)
+```
+
+<ParamField path="trust_score" type="Dict">
+  A dict returned by `get_trust_score`. If `None`, `get_trust_score` is called internally with no context, which returns a zero score. Pass an explicit result to avoid a redundant evaluation.
+</ParamField>
+
+**Returns** `ReasoningGraph` — a dataclass with `trace_id` (UUID string), `nodes` (list of `ReasoningNode`), and `edges` (list of `ReasoningEdge`). See [Reasoning Graphs](/concepts/reasoning-graphs) for details on the graph structure.
+
+---
+
+### visualize
+
+Render the reasoning graph. Supports two output formats.
+
+```python
+engine.visualize(graph, graph_type="pyvis")   # saves reasoning_graph.html
+mermaid_str = engine.visualize(graph, graph_type="mermaid")
+```
+
+<ParamField path="graph" type="ReasoningGraph" required>
+  A `ReasoningGraph` returned by `build_reasoning_graph`.
+</ParamField>
+
+<ParamField path="graph_type" type="string" default="pyvis">
+  Output format. Accepted values:
+
+  | Value | Behaviour |
+  |---|---|
+  | `"pyvis"` | Generates an interactive HTML file at `reasoning_graph.html` in the current directory. |
+  | `"mermaid"` | Returns a Mermaid diagram string you can embed in Markdown or render in a browser. |
+</ParamField>
+
+**Returns** `Any` — `None` for `"pyvis"` (side-effect only), or a `str` for `"mermaid"`.
+
+---
+
+### register_metric
+
+Class method. Register a custom metric globally so it is available to all `Trustifai` instances. Once registered, enable the metric by adding a non-zero weight under the metric's key in your `config_file.yaml`.
+
+```python
+Trustifai.register_metric("my_custom_metric", MyCustomMetric)
+```
+
+<ParamField path="name" type="string" required>
+  The key used to reference the metric in `config_file.yaml` under `weights`. Must be unique across the registry; registering the same name twice overwrites the previous class.
+</ParamField>
+
+<ParamField path="metric_class" type="Type[BaseMetric]" required>
+  A class that inherits from `BaseMetric`. See the [custom metrics guide](/guides/custom-metrics) for the interface contract.
+</ParamField>
+
+<Note>
+  `register_metric` is a class method, so the registration applies to all instances — including those already constructed. You do not need to call it before creating `Trustifai()`.
+</Note>
+
+---
+
+## Complete example
+
+<CodeGroup>
+
+```python Basic trust evaluation
+from trustifai import Trustifai, MetricContext
+
+engine = Trustifai("config_file.yaml")
+
+context = MetricContext(
+    query="What is retrieval-augmented generation?",
+    answer="RAG combines a retrieval step with generation to ground LLM outputs in real documents.",
+    documents=[
+        "Retrieval-augmented generation (RAG) retrieves relevant passages from a corpus before generating a response.",
+        "By grounding generation in retrieved evidence, RAG reduces hallucinations compared to pure parametric models.",
+    ],
+)
+
+result = engine.get_trust_score(context)
+
+print(result["score"])   # e.g. 0.82
+print(result["label"])   # "RELIABLE"
+print(result["execution_metadata"]["total_cost_usd"])
+```
+
+```python With reasoning graph and visualization
+from trustifai import Trustifai, MetricContext
+
+engine = Trustifai("config_file.yaml")
+
+context = MetricContext(
+    query="How does source diversity affect trust?",
+    answer="Higher source diversity reduces over-reliance on any single document.",
+    documents=[
+        "Source diversity measures how evenly an answer draws on multiple retrieved documents.",
+        "A response citing only one document scores lower on diversity than one synthesising five sources.",
+    ],
+)
+
+result = engine.get_trust_score(context)
+graph  = engine.build_reasoning_graph(trust_score=result)
+
+# Save interactive HTML
+engine.visualize(graph, graph_type="pyvis")
+
+# Or get a Mermaid string
+mermaid = engine.visualize(graph, graph_type="mermaid")
+print(mermaid)
+```
+
+```python Registering a custom metric
+from trustifai import Trustifai
+from trustifai import BaseMetric
+
+class CitationCountMetric(BaseMetric):
+    def calculate(self, context):
+        # Custom logic here
+        ...
+
+Trustifai.register_metric("citation_count", CitationCountMetric)
+
+# Now enable it in config_file.yaml:
+# weights:
+#   citation_count: 0.2
+```
+
+</CodeGroup>

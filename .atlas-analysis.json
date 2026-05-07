@@ -1,0 +1,108 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "TrustifAI",
+  "projectDescription": "A Python SDK for evaluating the trustworthiness of LLM and RAG responses through multi-dimensional trust scoring, visualization, and extensible custom metrics.",
+  "theme": "luma",
+  "primaryColor": "#e0c155",
+  "lightColor": "#4a6a83",
+  "darkColor": "#d5d6d3",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/trust-score",
+              "concepts/offline-metrics",
+              "concepts/online-metrics",
+              "concepts/reasoning-graphs"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/configuration",
+              "guides/batch-evaluation",
+              "guides/custom-metrics",
+              "guides/integrations",
+              "guides/tracing"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core API",
+            "pages": [
+              "api/trustifai",
+              "api/async-trustifai",
+              "api/evaluate-dataset"
+            ]
+          },
+          {
+            "group": "Data Structures",
+            "pages": [
+              "api/metric-context",
+              "api/metric-result",
+              "api/batch-result"
+            ]
+          },
+          {
+            "group": "Metrics",
+            "pages": [
+              "api/base-metric",
+              "api/offline-metrics",
+              "api/online-metrics"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Multi-dimensional trust scoring across evidence coverage, epistemic consistency, semantic drift, and source diversity",
+    "Online confidence scoring via token log probabilities for real-time generation",
+    "Interactive reasoning graph visualization (PyVis HTML and Mermaid diagrams)",
+    "Fully async-safe pipeline with concurrency control and rate limiting for batch evaluation",
+    "Extensible custom metric system via BaseMetric inheritance and registry",
+    "YAML-based configuration for weights, thresholds, and LLM/embedding model selection",
+    "LiteLLM integration supporting OpenAI, Anthropic, Gemini, Azure, Mistral, and more",
+    "MLflow tracing support for experiment tracking and metric logging"
+  ],
+  "publicApiSurface": [
+    "Trustifai(config_path)",
+    "Trustifai.get_trust_score(context: MetricContext) -> Dict",
+    "Trustifai.a_get_trust_score(context: MetricContext) -> Dict",
+    "Trustifai.generate(prompt, system_prompt, **kwargs) -> Dict",
+    "Trustifai.build_reasoning_graph(trust_score) -> ReasoningGraph",
+    "Trustifai.visualize(graph, graph_type) -> Any",
+    "Trustifai.register_metric(name, metric_class)",
+    "AsyncTrustifai(config_path)",
+    "AsyncTrustifai.get_trust_score(context: MetricContext) -> Dict",
+    "evaluate_dataset(engine, contexts, concurrency, requests_per_minute, ...) -> BatchResult",
+    "MetricContext(query, answer, documents)",
+    "MetricResult(score, label, details, execution_metadata)",
+    "BatchResult.mean_score",
+    "BatchResult.score_distribution",
+    "BatchResult.label_distribution",
+    "BatchResult.summary()",
+    "BaseMetric.calculate(context) -> MetricResult",
+    "EvidenceCoverageMetric",
+    "SemanticDriftMetric",
+    "EpistemicConsistencyMetric",
+    "SourceDiversityMetric",
+    "ConfidenceMetric"
+  ]
+}
